@@ -1,0 +1,85 @@
+name: Build NetScope Pro IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Build unsigned iOS app
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build/Payload/NetScopePro.app
+          APP="$PWD/build/Payload/NetScopePro.app"
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O \
+            -sdk "$SDK" -target arm64-apple-ios16.0 \
+            -module-name NetScopePro -framework SwiftUI -framework Network \
+            -framework Foundation -framework UIKit \
+            NetScope.swift -o "$APP/NetScopePro"
+          cat > "$APP/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>com.koahantizem.netscopepro</string>
+          <key>CFBundleExecutable</key><string>NetScopePro</string>
+          <key>CFBundleName</key><string>NetScopePro</string>
+          <key>CFBundleDisplayName</key><string>NetScope Pro</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+          <key>CFBundleShortVersionString</key><string>1.0</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>MinimumOSVersion</key><string>16.0</string>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>UILaunchScreen</key><dict/>
+          <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+          <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
+          </dict></plist>
+          PLIST
+          cat > build/Icon.swift <<'SWIFT'
+          import AppKit
+          import CoreGraphics
+          import ImageIO
+          import UniformTypeIdentifiers
+          for scale in [2, 3] {
+              let size = 60 * scale
+              let c = CGContext(data:nil,width:size,height:size,bitsPerComponent:8,bytesPerRow:size*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.noneSkipLast.rawValue)!
+              c.scaleBy(x:CGFloat(size)/120,y:CGFloat(size)/120)
+              c.setFillColor(CGColor(red:0.035,green:0.075,blue:0.12,alpha:1))
+              c.fill(CGRect(x:0,y:0,width:120,height:120))
+              c.setStrokeColor(CGColor(red:0.2,green:0.87,blue:0.72,alpha:1))
+              c.setLineWidth(3)
+              for r in [19.0,34.0,48.0] { c.strokeEllipse(in:CGRect(x:60-r,y:60-r,width:2*r,height:2*r)) }
+              c.setLineWidth(5)
+              c.move(to:CGPoint(x:60,y:60)); c.addLine(to:CGPoint(x:92,y:95)); c.strokePath()
+              c.setFillColor(CGColor(red:0.2,green:0.87,blue:0.72,alpha:1))
+              c.fillEllipse(in:CGRect(x:87,y:90,width:10,height:10))
+              let url = URL(fileURLWithPath:CommandLine.arguments[1]+"/AppIcon60@\(scale)x.png")
+              let dest = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1,nil)!
+              CGImageDestinationAddImage(dest,c.makeImage()!,nil); CGImageDestinationFinalize(dest)
+          }
+          SWIFT
+          xcrun swift build/Icon.swift "$APP"
+          plutil -lint "$APP/Info.plist"
+          file "$APP/NetScopePro" | tee build/binary.txt
+          grep -q 'arm64' build/binary.txt
+          (cd build && zip -qr NetScopePro-1.0-unsigned.ipa Payload)
+          unzip -t build/NetScopePro-1.0-unsigned.ipa
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NetScopePro-1.0-unsigned
+          path: build/NetScopePro-1.0-unsigned.ipa
+          if-no-files-found: error
